@@ -1,0 +1,12 @@
+{
+  "name": "trail-tracker-nodejs",
+  "version": "1.0.0",
+  "description": "Серверное и мобильное веб-приложение трекера маршрутов для велопрогулок и пеших походов на Node.js",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": ["nodejs", "gps", "tracker", "haversine", "gpx"],
+  "author": "Студент группы ИП-4/5",
+  "license": "MIT"
+}

@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TrailTracker Node.js — Трекер маршрутов</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Roboto, sans-serif; }
+    body { background: #f1f5f9; color: #0f172a; display: flex; justify-content: center; padding: 16px; }
+    .app-container { width: 100%; max-width: 480px; background: #fff; border-radius: 18px; box-shadow: 0 10px 25px rgba(0,0,0,0.08); overflow: hidden; }
+    header { background: #1b5e20; color: #fff; padding: 16px 20px; }
+    header h1 { font-size: 18px; font-weight: 600; }
+    header p { font-size: 12px; opacity: 0.85; margin-top: 2px; }
+    #map { height: 240px; width: 100%; background: #e2e8f0; display: flex; align-items: center; justify-content: center; color: #475569; font-size: 13px; }
+    .controls { padding: 16px 20px; }
+    .row { display: flex; gap: 10px; margin-bottom: 12px; }
+    input, select { flex: 1; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 14px; }
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+    .metric-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; text-align: center; }
+    .metric-card span { display: block; font-size: 11px; color: #64748b; }
+    .metric-card strong { font-size: 16px; color: #1b5e20; }
+    .btn-group { display: flex; gap: 8px; margin-bottom: 16px; }
+    button { flex: 1; padding: 11px; border: none; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer; transition: 0.2s; }
+    .btn-start { background: #2e7d32; color: #fff; }
+    .btn-sim { background: #0284c7; color: #fff; }
+    .btn-stop { background: #c62828; color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .history-section { border-top: 1px solid #e2e8f0; padding: 16px 20px; }
+    .history-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .history-header h2 { font-size: 15px; }
+    .track-item { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .track-info h3 { font-size: 14px; margin-bottom: 3px; }
+    .track-info p { font-size: 12px; color: #475569; }
+    .btn-small { flex: none; padding: 6px 10px; font-size: 11px; background: #1e293b; color: #fff; text-decoration: none; border-radius: 8px; }
+    .status-bar { font-size: 12px; color: #475569; margin-bottom: 10px; line-height: 1.4; }
+    .status-error { color: #b91c1c; font-weight: 600; }
+  </style>
+  <link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#1b5e20">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<script>
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/service-worker.js');
+}
+  </script>
+</head>
+<body>
+  <div class="app-container">
+    <header>
+      <h1>TrailTracker Node.js</h1>
+      <p>Мобильный клиент + REST API сервер на Node.js</p>
+    </header>
+    <div id="map">Карта OpenStreetMap</div>
+    <div class="controls">
+      <div class="status-bar" id="statusBar">Статус: готов к записи маршрута</div>
+      <div class="row">
+        <input type="text" id="trackTitle" value="Велопрогулка: Цаговский лес" />
+        <select id="activityType">
+          <option value="cycling">Велосипед</option>
+          <option value="hiking">Пеший поход</option>
+        </select>
+      </div>
+      <div class="metrics">
+        <div class="metric-card"><span>Точек собрано</span><strong id="ptsVal">0</strong></div>
+        <div class="metric-card"><span>Режим</span><strong id="modeVal">Ожидание</strong></div>
+        <div class="metric-card"><span>Сервер</span><strong style="color:#0284c7;">Node.js</strong></div>
+      </div>
+      <div class="btn-group">
+        <button type="button" class="btn-start" id="btnStart">Старт GPS</button>
+        <button type="button" class="btn-sim" id="btnSim">Демо-трек</button>
+        <button type="button" class="btn-stop" id="btnStop" disabled>Отправить на сервер</button>
+      </div>
+    </div>
+    <div class="history-section">
+      <div class="history-header">
+        <h2>История на сервере (tracks.json)</h2>
+        <button type="button" class="btn-small" id="btnClear">Очистить</button>
+      </div>
+      <div id="historyList"></div>
+    </div>
+  </div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:3000' : '';
+    let recordedCoords = [];
+    let watchId = null;
+    let simTimer = null;
+    let map = null;
+    let polyline = null;
+
+    if (typeof L !== 'undefined') {
+      map = L.map('map').setView([55.5952, 38.1198], 13);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(map);
+      polyline = L.polyline([], { color: '#d32f2f', weight: 4 }).addTo(map);
+    }
+
+    function setStatus(text, isError = false) {
+      const el = document.getElementById('statusBar');
+      el.textContent = text;
+      el.className = isError ? 'status-bar status-error' : 'status-bar';
+    }
+
+    function updateMap() {
+      document.getElementById('ptsVal').textContent = recordedCoords.length;
+      if (map && polyline) {
+        const latLngs = recordedCoords.map(p => [p.lat, p.lon]);
+        polyline.setLatLngs(latLngs);
+        if (latLngs.length > 0) map.panTo(latLngs[latLngs.length - 1]);
+      }
+    }
+
+    async function loadHistory() {
+      const listEl = document.getElementById('historyList');
+      try {
+        const res = await fetch(`${API_BASE}/api/tracks`);
+        if (!res.ok) throw new Error('Ошибка ответа сервера');
+        const tracks = await res.json();
+        if (!tracks.length) {
+          listEl.innerHTML = '<p style="font-size:13px;color:#64748b;">История на сервере пуста.</p>';
+          return;
+        }
+        listEl.innerHTML = tracks.map(t => `
+          <div class="track-item">
+            <div class="track-info">
+              <h3>${t.title}</h3>
+              <p>${t.activityType === 'cycling' ? 'Велосипед' : 'Пеший'} • ${t.totalDistanceKm} км • +${t.elevationGainM} м</p>
+            </div>
+            <a class="btn-small" href="${API_BASE}/api/tracks/gpx?id=${t.id}">GPX</a>
+          </div>
+        `).join('');
+      } catch (err) {
+        listEl.innerHTML = '<p style="font-size:12px;color:#b91c1c;">Нет связи с сервером Node.js. Запустите <b>node server.js</b> и откройте <b>http://localhost:3000</b></p>';
+      }
+    }
+
+    document.getElementById('btnStart').addEventListener('click', () => {
+      if (!('geolocation' in navigator)) {
+        setStatus('Ошибка: геолокация не поддерживается браузером', true);
+        return;
+      }
+      recordedCoords = [];
+      if (polyline) polyline.setLatLngs([]);
+      document.getElementById('btnStart').disabled = true;
+      document.getElementById('btnSim').disabled = true;
+      document.getElementById('btnStop').disabled = false;
+      document.getElementById('modeVal').textContent = 'GPS';
+      setStatus('Статус: сбор координат GPS...');
+
+      watchId = navigator.geolocation.watchPosition(pos => {
+        recordedCoords.push({
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          altitude: pos.coords.altitude || 130,
+          accuracy: pos.coords.accuracy
+        });
+        updateMap();
+      }, err => {
+        setStatus('Ошибка GPS: ' + err.message, true);
+      }, { enableHighAccuracy: true });
+    });
+
+    document.getElementById('btnSim').addEventListener('click', () => {
+      recordedCoords = [];
+      if (polyline) polyline.setLatLngs([]);
+      document.getElementById('btnStart').disabled = true;
+      document.getElementById('btnSim').disabled = true;
+      document.getElementById('btnStop').disabled = false;
+      document.getElementById('modeVal').textContent = 'Демо';
+      setStatus('Статус: симуляция маршрута (г. Жуковский)...');
+
+      const demo = [
+        { lat: 55.5952, lon: 38.1198, altitude: 128, accuracy: 4 },
+        { lat: 55.5984, lon: 38.1241, altitude: 131, accuracy: 4 },
+        { lat: 55.6015, lon: 38.1284, altitude: 134, accuracy: 5 },
+        { lat: 55.6052, lon: 38.1322, altitude: 138, accuracy: 4 },
+        { lat: 55.6089, lon: 38.1360, altitude: 141, accuracy: 4 },
+        { lat: 55.6142, lon: 38.1425, altitude: 139, accuracy: 6 }
+      ];
+      let i = 0;
+      simTimer = setInterval(() => {
+        if (i >= demo.length) {
+          clearInterval(simTimer);
+          simTimer = null;
+          setStatus('Статус: демо-трек готов! Нажмите «Отправить на сервер»');
+          return;
+        }
+        recordedCoords.push(demo[i++]);
+        updateMap();
+      }, 400);
+    });
+
+    document.getElementById('btnStop').addEventListener('click', async () => {
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      if (simTimer !== null) clearInterval(simTimer);
+      watchId = null;
+      simTimer = null;
+
+      if (recordedCoords.length === 0) {
+        setStatus('Ошибка: нет записанных точек для отправки', true);
+        document.getElementById('btnStart').disabled = false;
+        document.getElementById('btnSim').disabled = false;
+        document.getElementById('btnStop').disabled = true;
+        return;
+      }
+
+      setStatus('Статус: отправка данных на сервер Node.js...');
+      try {
+        const payload = {
+          title: document.getElementById('trackTitle').value,
+          activityType: document.getElementById('activityType').value,
+          coordinates: recordedCoords
+        };
+        const res = await fetch(`${API_BASE}/api/tracks`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const saved = await res.json();
+        setStatus(`Node.js рассчитал: ${saved.totalDistanceKm} км, +${saved.elevationGainM} м`);
+        document.getElementById('modeVal').textContent = 'Готово';
+        await loadHistory();
+      } catch (err) {
+        setStatus('Ошибка отправки: сервер Node.js не запущен (выполните node server.js)', true);
+      } finally {
+        document.getElementById('btnStart').disabled = false;
+        document.getElementById('btnSim').disabled = false;
+        document.getElementById('btnStop').disabled = true;
+      }
+    });
+
+    document.getElementById('btnClear').addEventListener('click', async () => {
+      try {
+        await fetch(`${API_BASE}/api/tracks`, { method: 'DELETE' });
+        loadHistory();
+      } catch (err) {
+        setStatus('Ошибка очистки: нет связи с сервером Node.js', true);
+      }
+    });
+
+    loadHistory();
+  </script>
+</body>
+</html>

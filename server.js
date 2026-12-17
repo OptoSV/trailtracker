@@ -136,12 +136,6 @@ const server = http.createServer((req, res) => {
     }
   }
 
-  if (req.method === 'GET' && urlObj.pathname === '/') {
-    const htmlPath = path.join(__dirname, 'index.html');
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(fs.readFileSync(htmlPath, 'utf8'));
-  }
-
   if (req.method === 'GET' && urlObj.pathname === '/api/tracks') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify(repo.getAll()));
@@ -191,6 +185,6 @@ const server = http.createServer((req, res) => {
   res.end(JSON.stringify({ error: 'Маршрут API не найден' }));
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`Сервер TrailTracker Node.js запущен: http://localhost:${PORT}`);
 });
